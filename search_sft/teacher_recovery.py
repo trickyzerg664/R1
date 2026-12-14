@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sys
 from urllib import error, request
+from urllib.parse import urlsplit
 
 from search_sft.common import normalize, read_jsonl, sha256, write_json, write_jsonl
 from search_sft.protocol import ACTION
@@ -165,7 +166,6 @@ def endpoint():
     base, model = os.getenv('TEACHER_BASE_URL'), os.getenv('TEACHER_MODEL')
     if not base or not model:
         raise SystemExit('Missing TEACHER_BASE_URL or TEACHER_MODEL. No API request sent.')
-    from urllib.parse import urlsplit
     u = urlsplit(base)
     if u.scheme not in ('http','https') or not u.hostname or u.username or u.password or u.query or u.fragment:
         raise SystemExit('TEACHER_BASE_URL must be an HTTP(S) URL without credentials or query parameters.')
@@ -181,6 +181,10 @@ def complete(provider, system, data, limit):
     if key:
         headers['Authorization'] = 'Bearer '+key
     body = dict(model=model, messages=messages(system,data), temperature=0, max_tokens=limit)
+    if urlsplit(url).hostname == 'api.deepseek.com':
+        body['thinking'] = {'type': 'disabled'}
+        if system == LOCATE:
+            body['response_format'] = {'type': 'json_object'}
     try:
         with request.urlopen(request.Request(url,json.dumps(body).encode(),headers),timeout=90) as response:
             result = json.load(response)
@@ -221,6 +225,8 @@ def request_actions(run, fixtures):
     tok = AutoTokenizer.from_pretrained(cfg['model'],local_files_only=True)
     journal = run/'requests.jsonl'
     invocation = {'model':provider[1], 'endpoint':provider[0]} if provider else {'mode':'fixed_fixtures'}
+    if provider and urlsplit(provider[0]).hostname == 'api.deepseek.com':
+        invocation.update(thinking_mode='disabled', locator_response_format='json_object')
     meta = run/'request-config.json'
     if meta.exists() and json.loads(meta.read_text()) != invocation:
         raise SystemExit('Provider changed since the first request. Use a separate run.')
